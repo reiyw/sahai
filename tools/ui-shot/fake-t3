@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""A stand-in for the T3 CLI that answers `t3 thread list|show|start|send ... --json` from a fixture.
+
+Sahai runs it through T3_BIN. The fixture is $SAHAI_FAKE_T3_FIXTURE, or fixture.json next to this file. `start` and
+`send` change nothing; they append their arguments and message to $SAHAI_FAKE_T3_LOG when it is set.
+"""
+
+import json
+import os
+import sys
+from pathlib import Path
+
+
+def fail(message):
+    print(message, file=sys.stderr)
+    sys.exit(1)
+
+
+def listed(thread):
+    """The fields `t3 thread list --json` prints, with the defaults the fixture may leave out."""
+    item = {"settled": False, "snoozed": False, "link": None, "latestRunId": None}
+    item.update({k: v for k, v in thread.items() if k not in ("pendingRequestCount", "messages", "error")})
+    return item
+
+
+def main(argv):
+    if argv[:1] != ["thread"] or "--json" not in argv:
+        fail("fake t3 only answers `t3 thread <subcommand> ... --json`")
+    args = [a for a in argv[1:] if a != "--json"]
+    fixture_path = os.environ.get("SAHAI_FAKE_T3_FIXTURE") or Path(__file__).with_name("fixture.json")
+    projects = json.loads(Path(fixture_path).read_text(encoding="utf-8"))["projects"]
+    threads = {t["threadId"]: t for value in projects.values() if isinstance(value, list) for t in value}
+
+    match args:
+        case ["list", "--project", project]:
+            value = projects.get(project)
+            if value is None:
+                fail(f"No T3 Code project matches '{project}'. Pass a project id or a path inside a project.")
+            if isinstance(value, dict):
+                fail(value["listError"])
+            result = [listed(t) for t in sorted(value, key=lambda t: t["updatedAt"], reverse=True)]
+        case ["show", thread_id, "--messages", count]:
+            thread = threads.get(thread_id) or fail(f"No thread matches '{thread_id}'.")
+            detail = listed(thread) | {"pendingRequestCount": thread.get("pendingRequestCount", 0)}
+            messages = thread.get("messages", [])
+            result = {
+                "thread": detail,
+                "messages": messages[-int(count) :] if int(count) else [],
+                "error": thread.get("error"),
+            }
+        case ["start" | "send" as command, target, "-"]:
+            message = sys.stdin.read()
+            if log := os.environ.get("SAHAI_FAKE_T3_LOG"):
+                with open(log, "a", encoding="utf-8") as f:
+                    f.write(json.dumps({"command": command, "target": target, "message": message}) + "\n")
+            result = {"threadId": target if command == "send" else "thread-new"}
+        case _:
+            fail(f"fake t3 does not know: thread {' '.join(args)}")
+    json.dump(result, sys.stdout, ensure_ascii=False)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

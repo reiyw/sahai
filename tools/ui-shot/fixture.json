@@ -1,0 +1,121 @@
+{
+  "_comment": "What tools/ui-shot/fake-t3 answers. Each project lists its threads as `t3 thread list --json` would (newest first is not required: Sahai sorts). `pendingRequestCount`, `messages` and `error` are what `t3 thread show` adds. A project with `listError` fails to list, as a project T3 does not know. `reviewed` names the threads whose current result shot.py marks reviewed in the store before starting Sahai.",
+  "projects": {
+    "/src/web-app": [
+      {
+        "threadId": "thread-waiting",
+        "title": "ログイン画面の文言を決めてください",
+        "status": "waiting",
+        "latestRunId": "run-w1",
+        "updatedAt": "2026-12-03T09:40:00.000Z",
+        "link": "https://app.t3.codes/threads/fake/thread-waiting",
+        "pendingRequestCount": 2,
+        "messages": [
+          {"role": "user", "runId": "run-w1", "text": "ログイン画面のエラーメッセージを見直して"},
+          {"role": "assistant", "runId": "run-w1", "text": "文言の候補を三つ用意しました。どれを採用するか選んでください。\n\n1. 「メールアドレスかパスワードが違います」\n2. 「ログインできませんでした。入力内容を確認してください」\n3. 「認証に失敗しました」"}
+        ]
+      },
+      {
+        "threadId": "thread-background",
+        "title": "依存ライブラリを最新版に上げる",
+        "status": "waiting",
+        "latestRunId": "run-b1",
+        "updatedAt": "2026-12-03T09:30:00.000Z",
+        "link": "https://app.t3.codes/threads/fake/thread-background",
+        "pendingRequestCount": 0,
+        "messages": [
+          {"role": "assistant", "runId": "run-b1", "text": "サブエージェントがテストを実行しています。終わるまで待ちます。"}
+        ]
+      },
+      {
+        "threadId": "thread-completed",
+        "title": "CI が落ちている原因を調べて",
+        "status": "completed",
+        "latestRunId": "run-c2",
+        "updatedAt": "2026-12-03T09:20:00.000Z",
+        "link": "https://app.t3.codes/threads/fake/thread-completed",
+        "pendingRequestCount": 0,
+        "messages": [
+          {"role": "assistant", "runId": "run-c1", "text": "前のターンの返答（表示されないはず）"},
+          {"role": "user", "runId": "run-c2", "text": "CI が落ちている原因を調べて"},
+          {"role": "assistant", "runId": "run-c2", "text": "原因は macOS ランナーのキャッシュが古い Xcode のビルド結果を持っていたことでした。\n\n- `Swatinem/rust-cache` のキーに Xcode の版を含めました。\n- 再実行して、Linux・Windows・macOS のすべてで通ることを確かめました。\n\n長い返答の折り返しを確かめるための文: ウィンドウの幅より長い一行がどう折り返されるか、スクロールが必要になるかどうかを、この文で確認できます。"}
+        ]
+      },
+      {
+        "threadId": "thread-failed",
+        "title": "データ移行スクリプトを本番相当のデータで試す",
+        "status": "failed",
+        "latestRunId": "run-f1",
+        "updatedAt": "2026-12-03T09:10:00.000Z",
+        "link": "https://app.t3.codes/threads/fake/thread-failed",
+        "pendingRequestCount": 0,
+        "messages": [
+          {"role": "assistant", "runId": "run-f1", "text": "途中までの返答（エラーが優先されるので表示されないはず）"}
+        ],
+        "error": "Provider error: the model's context window was exceeded (412,000 tokens)."
+      },
+      {
+        "threadId": "thread-running",
+        "title": "検索結果のページングを実装する",
+        "status": "running",
+        "latestRunId": "run-r1",
+        "updatedAt": "2026-12-03T09:50:00.000Z",
+        "link": "https://app.t3.codes/threads/fake/thread-running",
+        "pendingRequestCount": 0,
+        "messages": []
+      },
+      {
+        "threadId": "thread-reviewed",
+        "title": "README の誤字を直す",
+        "status": "completed",
+        "latestRunId": "run-v1",
+        "updatedAt": "2026-12-03T08:00:00.000Z",
+        "link": null,
+        "pendingRequestCount": 0,
+        "messages": [
+          {"role": "assistant", "runId": "run-v1", "text": "誤字を3か所直しました。"}
+        ]
+      },
+      {
+        "threadId": "thread-settled",
+        "title": "整理済みのスレッド（表示されないはず）",
+        "status": "completed",
+        "latestRunId": "run-s1",
+        "updatedAt": "2026-12-03T09:55:00.000Z",
+        "link": null,
+        "settled": true,
+        "pendingRequestCount": 0,
+        "messages": []
+      },
+      {
+        "threadId": "thread-snoozed",
+        "title": "スヌーズ中のスレッド（表示されないはず）",
+        "status": "completed",
+        "latestRunId": "run-z1",
+        "updatedAt": "2026-12-03T09:56:00.000Z",
+        "link": null,
+        "snoozed": true,
+        "pendingRequestCount": 0,
+        "messages": []
+      }
+    ],
+    "/src/api-server": [
+      {
+        "threadId": "thread-api",
+        "title": "API にレート制限を追加する",
+        "status": "completed",
+        "latestRunId": "run-a1",
+        "updatedAt": "2026-12-03T09:25:00.000Z",
+        "link": "https://app.t3.codes/threads/fake/thread-api",
+        "pendingRequestCount": 0,
+        "messages": [
+          {"role": "assistant", "runId": "run-a1", "text": "トークンバケット方式でレート制限を入れました。上限は環境変数で変えられます。"}
+        ]
+      }
+    ],
+    "/src/offline": {
+      "listError": "No T3 Code project matches '/src/offline'. Pass a project id or a path inside a project."
+    }
+  },
+  "reviewed": [["/src/web-app", "thread-reviewed"]]
+}

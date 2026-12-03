@@ -11,3 +11,7 @@
   state the code does not show. Write it as things are now; rewrite old text in place instead of appending.
   Never keep it in a harness's own memory.
 - User-facing text (the UI, README.md) is Japanese; code, comments and commit messages are English.
+- After changing what the window shows, take screenshots with `tools/ui-shot/shot.py` (README.md, "UI の
+  スクリーンショット"), look at the pictures yourself before opening the pull request, and put them in it. Extend
+  `tools/ui-shot/fixture.json` when the change shows a state it lacks. The pictures are Linux's rendering: they check
+  layout and states, not the final look on Windows and macOS.

@@ -64,6 +64,37 @@ sudo apt-get install g++ libfontconfig-dev libwayland-dev libxkbcommon-x11-dev l
 cargo run -p sahai -- /path/to/project
 ```
 
+### UI のスクリーンショット
+
+画面のない Linux（開発用 VM など）で Linux 版を動かし、ウィンドウを PNG に撮れます。エージェントが UI の変更を自分で見て確かめるための仕組みで、1 回の撮影は差分ビルド込みで 5〜6 秒です。上のパッケージに加えて、次が要ります。
+
+```sh
+sudo apt-get install xvfb mesa-vulkan-drivers fonts-noto-cjk imagemagick xdotool xclip
+tools/ui-shot/shot.py
+```
+
+`shot.py` は Sahai をビルドし、Xvfb の上で Mesa のソフトウェア Vulkan（lavapipe）を使って起動し、`target/ui-shot/inbox.png`（受信箱の一覧）と `target/ui-shot/detail.png`（先頭の行を選んだ詳細）を保存して終了します。GPU は要りません。引数に手順を並べると、クリックや入力を挟んで撮れます。座標は撮った画像のピクセルで、左上が 0,0 です。
+
+```sh
+tools/ui-shot/shot.py shot:before click:180,330 click:600,560 type:"retry " paste:"日本語の依頼" shot:typed click:870,640 shot:sent
+```
+
+手順の一覧は `tools/ui-shot/shot.py --help` にあります。送信した依頼は `target/ui-shot/sent.jsonl` に記録されます。
+
+表示するデータは `tools/ui-shot/fixture.json` です。T3 CLI の代わりに `tools/ui-shot/fake-t3` が `T3_BIN` として、このファイルから `t3 thread list|show|start|send --json` に答えます。入力待ち、処理待ち、返答あり、失敗、実行中、確認済み、一覧の取得に失敗するプロジェクト（同期エラーの表示）が入っています。確認済みは、撮影ごとに作る一時的な `T3_INBOX_HOME` に、`shot.py` が起動前に書き込みます。別の状態を見たいときは fixture を書き換えるか、`--fixture` で別のファイルを渡します。本物の T3 と `~/.t3-inbox` には触れません。
+
+この仕組みで確かめられるのは、レイアウトと状態ごとの表示です。次のことは確かめられないので、今まで通り CI の artifact を Windows と macOS の実機で見て確認します。
+
+- 見た目の最終確認。Linux は文字の描画（Windows は DirectWrite、macOS は CoreText）、DPI、ウィンドウ枠が違います。撮影ではウィンドウマネージャーがなく、枠もタイトルバーもありません。
+- 日本語入力（IME）。`paste:` はクリップボードから貼り付けるだけで、変換中の表示や確定の動作は通りません。
+
+作るときにはまった点は次のとおりです。
+
+- GPUI 0.2.2 の X11 クライアントは、ウィンドウを表示した直後のイベントを読み残したまま待つことがあり、ウィンドウマネージャーもマウスもない Xvfb では最初のフレームが描かれません。`shot.py` は描かれるまでポインターを画面の隅で動かして、イベントを起こします。
+- ウィンドウマネージャーがないと、キー入力はポインターの下のウィンドウに届きます。`shot.py` はクリックのたびにポインターをウィンドウの外へ戻す（ホバー表示を写さないため）ので、起動時にウィンドウへフォーカスを固定しています。
+- xdotool は ASCII 以外の文字を、空いたキーに一時的に割り当てて打ちます。GPUI はキーマップの変更を読む前にそのキーを処理することがあり、文字が欠けます。日本語は `paste:` で入れます。
+- Xvfb は Composite 拡張を無効にして起動します。有効だと 32 ビットのビジュアルがあり、GPUI が透過ウィンドウを作ります。
+
 ### リリース
 
 `Cargo.toml` の `workspace.package.version` を上げてマージし、そのコミットに `v<version>` のタグを付けて push します。`.github/workflows/release.yml` が Windows 版と macOS 版をビルドし、GitHub の release に載せます。タグと `Cargo.toml` の版が違うと失敗します。
