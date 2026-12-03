@@ -108,7 +108,19 @@ fn read_all(mut pipe: impl Read + Send + 'static) -> thread::JoinHandle<std::io:
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+    use std::{
+        fs,
+        os::unix::fs::PermissionsExt,
+        path::Path,
+        sync::{Mutex, MutexGuard},
+    };
+
+    /// Held by every test that writes or starts a program. A process another test forks while a script is being
+    /// written inherits the script's open file, and running the script then fails with ETXTBSY ("Text file busy").
+    fn serial() -> MutexGuard<'static, ()> {
+        static LOCK: Mutex<()> = Mutex::new(());
+        LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
 
     fn script(dir: &Path, body: &str) -> PathBuf {
         let path = dir.join("t3");
@@ -119,6 +131,7 @@ mod tests {
 
     #[test]
     fn arguments_and_message_reach_the_cli_unchanged() {
+        let _serial = serial();
         let dir = tempfile::tempdir().unwrap();
         let bin = script(dir.path(), r#"printf '%s\n' "$@" > "$0.args"; cat > "$0.stdin"; echo '{"ok":1}'"#);
         let prompt = "調査して\n$(exit 1) ' --help";
@@ -132,6 +145,7 @@ mod tests {
 
     #[test]
     fn failure_reports_stderr() {
+        let _serial = serial();
         let dir = tempfile::tempdir().unwrap();
         let bin = script(dir.path(), "echo 'no such project' >&2; exit 3");
         let err = Cli::new(bin, Duration::from_secs(10)).thread(&["list"], "").unwrap_err();
@@ -140,6 +154,7 @@ mod tests {
 
     #[test]
     fn a_hung_cli_times_out() {
+        let _serial = serial();
         let dir = tempfile::tempdir().unwrap();
         let bin = script(dir.path(), "exec sleep 10");
         let started = Instant::now();
@@ -150,6 +165,7 @@ mod tests {
 
     #[test]
     fn a_missing_cli_is_reported() {
+        let _serial = serial();
         let err = Cli::new("/nonexistent/t3", Duration::from_secs(1)).thread(&["list"], "").unwrap_err();
         assert!(err.contains("起動できません"), "{err}");
     }

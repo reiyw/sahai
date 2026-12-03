@@ -2,6 +2,9 @@
 # tested on Linux, Windows and macOS. GPUI cannot be cross-built (README.md), so each platform builds on its own
 # runner. The Windows and macOS binaries stay as the run's artifacts for a week, to try a pull request on those
 # machines before merging it.
+#
+# A new push does not cancel the runs of earlier ones: runners are free for a public repository, and each push's
+# results and binaries stay.
 name: ci
 
 on:
@@ -11,10 +14,6 @@ on:
 
 permissions:
   contents: read
-
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   core:
