@@ -1,0 +1,58 @@
+# On a tag v<version>: the app built for Windows and macOS, and a GitHub release of the tag with both. The tag
+# must be the version in Cargo.toml (README.md, "リリース").
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: windows-2025
+            asset: sahai-windows-x86_64.zip
+          - os: macos-15
+            asset: sahai-macos-aarch64.tar.gz
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The tag is Cargo.toml's version
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "Tag $GITHUB_REF_NAME, but Cargo.toml says $version."
+            exit 1
+          fi
+      - run: rustup toolchain install
+      - run: cargo build --locked --release -p sahai
+      - if: runner.os == 'Windows'
+        run: Compress-Archive -Path target/release/sahai.exe -DestinationPath ${{ matrix.asset }}
+      - if: runner.os == 'macOS'
+        run: tar -czf ${{ matrix.asset }} -C target/release sahai
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: assets
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" assets/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

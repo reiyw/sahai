@@ -1,0 +1,400 @@
+// A release build on Windows opens no console window beside its own.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+use gpui::{prelude::*, *};
+use gpui_component::{
+    Root,
+    input::{Input, InputState},
+};
+use sahai_core::{Inbox, Row};
+use std::{sync::Arc, time::Duration};
+
+#[derive(Clone, PartialEq)]
+enum Filter {
+    Inbox,
+    All,
+}
+
+struct InboxView {
+    inbox: Arc<Inbox>,
+    projects: Vec<String>,
+    project: usize,
+    rows: Vec<Row>,
+    filter: Filter,
+    selected: Option<String>,
+    report: String,
+    editor: Entity<InputState>,
+    syncing: bool,
+    sending: bool,
+    sync_errors: String,
+    notice: String,
+    sent_draft: Option<String>,
+    detail_version: u64,
+}
+
+impl InboxView {
+    fn new(projects: Vec<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let editor = cx.new(|cx| InputState::new(window, cx).multi_line(true).placeholder("T3 に依頼する内容…"));
+        cx.spawn(async move |this, cx| {
+            loop {
+                if this.update(cx, |view, cx| view.sync(cx)).is_err() {
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_secs(15)).await;
+            }
+        })
+        .detach();
+        Self {
+            inbox: Arc::new(Inbox::from_env()),
+            projects,
+            project: 0,
+            rows: vec![],
+            filter: Filter::Inbox,
+            selected: None,
+            report: String::new(),
+            editor,
+            syncing: false,
+            sending: false,
+            sync_errors: String::new(),
+            notice: String::new(),
+            sent_draft: None,
+            detail_version: 0,
+        }
+    }
+
+    /// Runs `job` off the UI thread (it waits on the T3 CLI), then `done` with its result on the view.
+    fn request<T: Send + 'static>(
+        &self,
+        cx: &mut Context<Self>,
+        job: impl FnOnce(&Inbox) -> Result<T, String> + Send + 'static,
+        done: impl FnOnce(&mut Self, Result<T, String>, &mut Context<Self>) + 'static,
+    ) {
+        let inbox = self.inbox.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_executor().spawn(async move { job(&inbox) }).await;
+            let _ = this.update(cx, |view, cx| {
+                done(view, result, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn sync(&mut self, cx: &mut Context<Self>) {
+        if self.syncing {
+            return;
+        }
+        self.syncing = true;
+        let projects = self.projects.clone();
+        self.request(
+            cx,
+            move |inbox| inbox.sync(&projects),
+            |v, result, cx| {
+                v.syncing = false;
+                match result {
+                    Ok(snapshot) => {
+                        v.sync_errors = snapshot.errors.join("\n");
+                        let previous = v.current().map(|r| r.updated.clone());
+                        v.rows = snapshot.rows;
+                        if v.selected.is_some() && v.current().is_none() {
+                            v.detail_version += 1;
+                            v.report =
+                                "このスレッドを取得できません。次の同期を待つか、新しい依頼を選んでください。".into();
+                        } else if v.current().map(|r| r.updated.clone()) != previous {
+                            v.load_report(cx);
+                        }
+                    }
+                    Err(e) => v.sync_errors = e,
+                }
+            },
+        );
+    }
+
+    fn current(&self) -> Option<&Row> {
+        self.rows.iter().find(|r| Some(&r.id) == self.selected.as_ref())
+    }
+
+    fn load_report(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.selected.clone() else { return };
+        self.detail_version += 1;
+        let version = self.detail_version;
+        self.report = "返答を取得中…".into();
+        self.request(
+            cx,
+            move |inbox| inbox.show(&id),
+            move |v, result, _| {
+                if v.detail_version != version {
+                    return;
+                }
+                v.report = match result {
+                    Ok(r) if r.pending > 0 => format!("T3 で回答が必要です（{} 件）。\n\n{}", r.pending, r.text),
+                    Ok(r) => r.text,
+                    Err(e) => format!("取得失敗: {e}"),
+                };
+            },
+        );
+    }
+
+    fn submit(&mut self, cx: &mut Context<Self>) {
+        let prompt = self.editor.read(cx).value().to_string();
+        if self.sending || prompt.trim().is_empty() {
+            return;
+        }
+        if self.selected.is_some() && self.current().is_none() {
+            return;
+        }
+        let project = self.projects[self.project].clone();
+        let id = self.selected.clone();
+        self.sending = true;
+        self.notice = "送信中…".into();
+        let sent = prompt.clone();
+        self.request(
+            cx,
+            move |inbox| inbox.send(&project, id.as_deref(), &prompt),
+            move |v, result, cx| {
+                v.sending = false;
+                match result {
+                    Ok(()) => {
+                        v.sent_draft = Some(sent);
+                        v.notice = "T3 が依頼を受け付けました。".into();
+                        v.filter = Filter::All;
+                    }
+                    Err(e) => v.notice = format!("送信を確認できません。再送前に T3 を確認してください。 {e}"),
+                }
+                v.sync(cx);
+            },
+        );
+    }
+}
+
+fn button(id: &'static str, label: impl Into<SharedString>) -> Stateful<Div> {
+    div()
+        .id(id)
+        .px_3()
+        .py_1()
+        .rounded_md()
+        .bg(rgb(0xe0e9e6))
+        .text_color(rgb(0x19483d))
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(0xc9ded6)))
+        .child(label.into())
+}
+
+impl Render for InboxView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(sent) = self.sent_draft.take()
+            && self.editor.read(cx).value() == sent
+        {
+            self.editor.update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        let count = self.rows.iter().filter(|r| r.group() < 2).count();
+        let mut rows: Vec<_> =
+            self.rows.iter().filter(|r| self.filter == Filter::All || r.group() < 2).cloned().collect();
+        rows.sort_by_key(Row::group);
+        let mut list = div().id("threads").overflow_y_scroll().flex_1().flex().flex_col().gap_1();
+        if rows.is_empty() {
+            list = list.child(if !self.sync_errors.is_empty() {
+                "同期できたスレッドはありません"
+            } else if self.syncing {
+                "読み込み中…"
+            } else {
+                "対象のスレッドはありません"
+            });
+        }
+        for r in rows {
+            let id = r.id.clone();
+            let chosen = self.selected.as_ref() == Some(&id);
+            list = list.child(
+                div()
+                    .id(SharedString::from(format!("row-{id}")))
+                    .p_3()
+                    .rounded_md()
+                    .bg(rgb(if chosen { 0xe0ede7 } else { 0xffffff }))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(0xeaf2ee)))
+                    .child(div().text_xs().text_color(rgb(0x477165)).child(format!(
+                        "{}   ·   {}",
+                        r.label(),
+                        r.project
+                    )))
+                    .child(r.title.clone())
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        v.selected = Some(id.clone());
+                        if let Some(i) = v.projects.iter().position(|p| p == &r.project) {
+                            v.project = i;
+                        }
+                        v.load_report(cx);
+                        cx.notify();
+                    })),
+            );
+        }
+        let mut detail = div().id("details").overflow_y_scroll().flex_1().flex().flex_col().gap_3();
+        if let Some(r) = self.current().cloned() {
+            detail = detail
+                .child(div().text_xs().child(format!("{}  /  {}", r.project, r.label())))
+                .child(div().text_xl().child(r.title.clone()));
+            let mut actions = div().flex().gap_2();
+            if ["https://", "http://", "t3code://"].iter().any(|s| r.link.starts_with(s)) {
+                let url = r.link.clone();
+                actions = actions.child(button("open", "T3 で開く").on_click(move |_, _, cx| cx.open_url(&url)));
+            }
+            let id = r.id.clone();
+            actions = actions.child(button("copy", "ID をコピー").on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(id.clone()));
+            }));
+            if r.group() == 1 {
+                actions = actions.child(button("ack", "確認済みにする").on_click(cx.listener(move |v, _, _, cx| {
+                    let row = r.clone();
+                    v.request(
+                        cx,
+                        move |inbox| inbox.ack(&row),
+                        |v, result, cx| {
+                            if let Err(e) = result {
+                                v.notice = e;
+                            }
+                            v.sync(cx);
+                        },
+                    );
+                })));
+            }
+            detail = detail.child(actions).child(self.report.clone());
+        } else if self.selected.is_some() {
+            detail = detail.child(self.report.clone());
+        } else {
+            detail = detail.child(div().text_xl().child("新しい依頼"));
+            for (i, project) in self.projects.iter().enumerate() {
+                detail = detail.child(
+                    div()
+                        .id(("project", i))
+                        .cursor_pointer()
+                        .px_2()
+                        .py_1()
+                        .bg(rgb(if i == self.project { 0xdcebe4 } else { 0xf7f9f8 }))
+                        .child(project.clone())
+                        .on_click(cx.listener(move |v, _, _, cx| {
+                            v.project = i;
+                            cx.notify();
+                        })),
+                );
+            }
+        }
+        let inbox_active = self.filter == Filter::Inbox;
+        let target =
+            if self.selected.is_some() { "このスレッドに追加依頼" } else { "新規スレッドに送信" };
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(0xf5f7f5))
+            .text_color(rgb(0x192b25))
+            .p_4()
+            .gap_3()
+            .child(div().flex().items_center().justify_between().child(div().text_2xl().child("Sahai")).child(
+                button("refresh", if self.syncing { "同期中…" } else { "更新" }).on_click(cx.listener(
+                    |v, _, _, cx| {
+                        v.sync(cx);
+                        cx.notify();
+                    },
+                )),
+            ))
+            .when(!self.sync_errors.is_empty(), |e| {
+                e.child(div().text_color(rgb(0x903618)).child(self.sync_errors.clone()))
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .gap_4()
+                    .child(
+                        div()
+                            .w(px(335.))
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_2()
+                                    .child(
+                                        button("inbox", format!("要対応  {count}"))
+                                            .when(inbox_active, |e| e.border_b_2())
+                                            .on_click(cx.listener(|v, _, _, cx| {
+                                                v.filter = Filter::Inbox;
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .child(button("all", "すべて").when(!inbox_active, |e| e.border_b_2()).on_click(
+                                        cx.listener(|v, _, _, cx| {
+                                            v.filter = Filter::All;
+                                            cx.notify();
+                                        }),
+                                    )),
+                            )
+                            .child(list),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap_3()
+                            .p_4()
+                            .bg(rgb(0xffffff))
+                            .rounded_md()
+                            .child(div().flex().justify_end().child(button("new", "＋ 新しい依頼").on_click(
+                                cx.listener(|v, _, _, cx| {
+                                    v.selected = None;
+                                    v.detail_version += 1;
+                                    v.notice.clear();
+                                    cx.notify();
+                                }),
+                            )))
+                            .child(detail)
+                            .child(Input::new(&self.editor).h(px(100.)))
+                            .child(
+                                div()
+                                    .flex()
+                                    .justify_between()
+                                    .items_center()
+                                    .child(div().text_sm().child(self.notice.clone()))
+                                    .child(button("send", if self.sending { "送信中…" } else { target }).on_click(
+                                        cx.listener(|v, _, _, cx| {
+                                            v.submit(cx);
+                                            cx.notify();
+                                        }),
+                                    )),
+                            ),
+                    ),
+            )
+    }
+}
+
+fn main() {
+    let mut projects: Vec<String> = std::env::args().skip(1).collect();
+    if projects.is_empty() {
+        projects.push(".".into());
+    }
+    projects.sort();
+    projects.dedup();
+    Application::new().run(move |cx| {
+        gpui_component::init(cx);
+        cx.on_window_closed(|cx| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+        let bounds = Bounds::centered(None, size(px(990.), px(690.)), cx);
+        cx.open_window(
+            WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() },
+            |window, cx| {
+                let view = cx.new(|cx| InboxView::new(projects, window, cx));
+                cx.new(|cx| Root::new(view, window, cx))
+            },
+        )
+        .expect("GPUI window");
+        cx.activate(true);
+    });
+}
