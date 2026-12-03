@@ -183,7 +183,7 @@ fn button(id: &'static str, label: impl Into<SharedString>) -> Stateful<Div> {
 impl Render for InboxView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(sent) = self.sent_draft.take()
-            && self.editor.read(cx).value().to_string() == sent
+            && self.editor.read(cx).value() == sent
         {
             self.editor.update(cx, |input, cx| input.set_value("", window, cx));
         }
