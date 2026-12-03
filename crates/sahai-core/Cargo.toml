@@ -1,0 +1,18 @@
+# Everything but the window: the T3 CLI, the inbox's rules and the reviewed results. No GUI dependency, so it
+# builds and tests on any machine, WSL included, without GPUI's system libraries.
+[package]
+name = "sahai-core"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+# bundled: SQLite compiled in, so the binary needs no SQLite on Windows or macOS.
+rusqlite = { version = "0.43", features = ["bundled"] }
+serde.workspace = true
+serde_json.workspace = true
+# Finds t3 on PATH as a shell would; on Windows that includes t3.cmd (PATHEXT), which Command::new("t3") misses.
+which = "8"
+
+[dev-dependencies]
+tempfile = "3"
