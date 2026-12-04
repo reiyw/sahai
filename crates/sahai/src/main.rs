@@ -6,7 +6,7 @@ use gpui_component::{
     Root,
     input::{Input, InputState},
 };
-use sahai_core::{Inbox, Row};
+use sahai_core::{Credentials, Inbox, Mcp, Project, Row, SIGNED_OUT, SignIn, Store};
 use std::{sync::Arc, time::Duration};
 
 #[derive(Clone, PartialEq)]
@@ -16,8 +16,11 @@ enum Filter {
 }
 
 struct InboxView {
-    inbox: Arc<Inbox>,
-    projects: Vec<String>,
+    /// None until signed in, and again once T3 refuses the token.
+    inbox: Option<Arc<Inbox>>,
+    /// The projects given on the command line; none means every project on the server.
+    selectors: Vec<String>,
+    projects: Vec<Project>,
     project: usize,
     rows: Vec<Row>,
     filter: Filter,
@@ -30,11 +33,30 @@ struct InboxView {
     notice: String,
     sent_draft: Option<String>,
     detail_version: u64,
+    server: Entity<InputState>,
+    signing_in: bool,
+    /// Counts the sign-ins started: only the latest one's result counts.
+    sign_in_attempt: u64,
+    sign_in_notice: String,
+}
+
+fn connect(credentials: &Credentials) -> Arc<Inbox> {
+    Arc::new(Inbox::new(Mcp::new(&credentials.server, &credentials.token), Store::from_env()))
 }
 
 impl InboxView {
-    fn new(projects: Vec<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(selectors: Vec<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let editor = cx.new(|cx| InputState::new(window, cx).multi_line(true).placeholder("T3 に依頼する内容…"));
+        let saved = Store::from_env().credentials();
+        let address = saved
+            .as_ref()
+            .map(|c| c.server.clone())
+            .or_else(|| std::env::var("T3_SERVER").ok())
+            .unwrap_or_else(|| "http://127.0.0.1:3773".into());
+        let server =
+            cx.new(|cx| InputState::new(window, cx).default_value(address).placeholder("http://127.0.0.1:3773"));
+        let expired = saved.as_ref().is_some_and(Credentials::expired);
+        let inbox = saved.filter(|c| !c.expired()).map(|c| connect(&c));
         cx.spawn(async move |this, cx| {
             loop {
                 if this.update(cx, |view, cx| view.sync(cx)).is_err() {
@@ -45,8 +67,9 @@ impl InboxView {
         })
         .detach();
         Self {
-            inbox: Arc::new(Inbox::from_env()),
-            projects,
+            inbox,
+            selectors,
+            projects: vec![],
             project: 0,
             rows: vec![],
             filter: Filter::Inbox,
@@ -59,17 +82,94 @@ impl InboxView {
             notice: String::new(),
             sent_draft: None,
             detail_version: 0,
+            server,
+            signing_in: false,
+            sign_in_attempt: 0,
+            sign_in_notice: if expired {
+                "サインインの期限が切れました。".into()
+            } else {
+                String::new()
+            },
         }
     }
 
-    /// Runs `job` off the UI thread (it waits on the T3 CLI), then `done` with its result on the view.
+    /// Back to the sign-in screen, with `notice` on it.
+    fn sign_out(&mut self, notice: impl Into<String>) {
+        self.inbox = None;
+        self.rows.clear();
+        self.projects.clear();
+        self.selected = None;
+        self.detail_version += 1;
+        self.sync_errors.clear();
+        self.sign_in_notice = notice.into();
+    }
+
+    /// Opens T3's approval page in the browser and waits (up to five minutes) for the person to approve. Pressed
+    /// again meanwhile (the tab was closed, the address was wrong), it starts over and the earlier one is ignored.
+    fn sign_in(&mut self, cx: &mut Context<Self>) {
+        let address = self.server.read(cx).value().to_string();
+        self.sign_in_attempt += 1;
+        let attempt = self.sign_in_attempt;
+        self.signing_in = true;
+        self.sign_in_notice = "T3 に接続中…".into();
+        cx.spawn(async move |this, cx| {
+            let started = cx.background_executor().spawn(async move { SignIn::start(&address) }).await;
+            let sign_in = match started {
+                Ok(sign_in) => sign_in,
+                Err(e) => {
+                    let _ = this.update(cx, |v, cx| {
+                        if v.sign_in_attempt == attempt {
+                            v.signing_in = false;
+                            v.sign_in_notice = e;
+                            cx.notify();
+                        }
+                    });
+                    return;
+                }
+            };
+            let url = sign_in.url.clone();
+            let current = this.update(cx, |v, cx| {
+                if v.sign_in_attempt != attempt {
+                    return false;
+                }
+                cx.open_url(&url);
+                v.sign_in_notice = "ブラウザーで T3 の承認ページを開きました。承認するとここに戻ります。".into();
+                cx.notify();
+                true
+            });
+            if !matches!(current, Ok(true)) {
+                return;
+            }
+            let finished =
+                cx.background_executor().spawn(async move { sign_in.finish(Duration::from_secs(300)) }).await;
+            let _ = this.update(cx, |v, cx| {
+                if v.sign_in_attempt != attempt {
+                    return;
+                }
+                v.signing_in = false;
+                match finished.and_then(|c| Store::from_env().save_credentials(&c).map(|()| c)) {
+                    Ok(credentials) => {
+                        v.inbox = Some(connect(&credentials));
+                        v.sign_in_notice.clear();
+                        v.sync(cx);
+                    }
+                    Err(e) => v.sign_in_notice = e,
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Runs `job` off the UI thread (it waits on T3), then `done` with its result on the view. Nothing while signed
+    /// out.
     fn request<T: Send + 'static>(
         &self,
         cx: &mut Context<Self>,
         job: impl FnOnce(&Inbox) -> Result<T, String> + Send + 'static,
         done: impl FnOnce(&mut Self, Result<T, String>, &mut Context<Self>) + 'static,
     ) {
-        let inbox = self.inbox.clone();
+        let Some(inbox) = self.inbox.clone() else { return };
         cx.spawn(async move |this, cx| {
             let result = cx.background_executor().spawn(async move { job(&inbox) }).await;
             let _ = this.update(cx, |view, cx| {
@@ -81,19 +181,25 @@ impl InboxView {
     }
 
     fn sync(&mut self, cx: &mut Context<Self>) {
-        if self.syncing {
+        if self.syncing || self.inbox.is_none() {
             return;
         }
         self.syncing = true;
-        let projects = self.projects.clone();
+        let selectors = self.selectors.clone();
         self.request(
             cx,
-            move |inbox| inbox.sync(&projects),
+            move |inbox| inbox.sync(&selectors),
             |v, result, cx| {
                 v.syncing = false;
                 match result {
                     Ok(snapshot) => {
                         v.sync_errors = snapshot.errors.join("\n");
+                        if v.projects.get(v.project) != snapshot.projects.get(v.project) {
+                            let chosen = v.projects.get(v.project).map(|p| p.id.clone());
+                            v.project =
+                                snapshot.projects.iter().position(|p| Some(&p.id) == chosen.as_ref()).unwrap_or(0);
+                        }
+                        v.projects = snapshot.projects;
                         let previous = v.current().map(|r| r.updated.clone());
                         v.rows = snapshot.rows;
                         if v.selected.is_some() && v.current().is_none() {
@@ -104,6 +210,7 @@ impl InboxView {
                             v.load_report(cx);
                         }
                     }
+                    Err(e) if e == SIGNED_OUT => v.sign_out(e),
                     Err(e) => v.sync_errors = e,
                 }
             },
@@ -143,8 +250,13 @@ impl InboxView {
         if self.selected.is_some() && self.current().is_none() {
             return;
         }
-        let project = self.projects[self.project].clone();
         let id = self.selected.clone();
+        let Some(project) =
+            self.projects.get(self.project).map(|p| p.id.clone()).or(id.as_ref().map(|_| String::new()))
+        else {
+            self.notice = "送り先のプロジェクトがありません。".into();
+            return;
+        };
         self.sending = true;
         self.notice = "送信中…".into();
         let sent = prompt.clone();
@@ -159,6 +271,7 @@ impl InboxView {
                         v.notice = "T3 が依頼を受け付けました。".into();
                         v.filter = Filter::All;
                     }
+                    Err(e) if e == SIGNED_OUT => v.sign_out(e),
                     Err(e) => v.notice = format!("送信を確認できません。再送前に T3 を確認してください。 {e}"),
                 }
                 v.sync(cx);
@@ -182,6 +295,9 @@ fn button(id: &'static str, label: impl Into<SharedString>) -> Stateful<Div> {
 
 impl Render for InboxView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.inbox.is_none() {
+            return self.render_sign_in(cx).into_any_element();
+        }
         if let Some(sent) = self.sent_draft.take()
             && self.editor.read(cx).value() == sent
         {
@@ -220,7 +336,7 @@ impl Render for InboxView {
                     .child(r.title.clone())
                     .on_click(cx.listener(move |v, _, _, cx| {
                         v.selected = Some(id.clone());
-                        if let Some(i) = v.projects.iter().position(|p| p == &r.project) {
+                        if let Some(i) = v.projects.iter().position(|p| p.workspace_root == r.project) {
                             v.project = i;
                         }
                         v.load_report(cx);
@@ -270,7 +386,7 @@ impl Render for InboxView {
                         .px_2()
                         .py_1()
                         .bg(rgb(if i == self.project { 0xdcebe4 } else { 0xf7f9f8 }))
-                        .child(project.clone())
+                        .child(format!("{}   ·   {}", project.title, project.workspace_root))
                         .on_click(cx.listener(move |v, _, _, cx| {
                             v.project = i;
                             cx.notify();
@@ -289,14 +405,27 @@ impl Render for InboxView {
             .text_color(rgb(0x192b25))
             .p_4()
             .gap_3()
-            .child(div().flex().items_center().justify_between().child(div().text_2xl().child("Sahai")).child(
-                button("refresh", if self.syncing { "同期中…" } else { "更新" }).on_click(cx.listener(
-                    |v, _, _, cx| {
-                        v.sync(cx);
-                        cx.notify();
-                    },
-                )),
-            ))
+            .child(
+                div().flex().items_center().justify_between().child(div().text_2xl().child("Sahai")).child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(button("refresh", if self.syncing { "同期中…" } else { "更新" }).on_click(cx.listener(
+                            |v, _, _, cx| {
+                                v.sync(cx);
+                                cx.notify();
+                            },
+                        )))
+                        .child(button("sign-out", "サインアウト").on_click(cx.listener(|v, _, _, cx| {
+                            if let Err(e) = Store::from_env().forget_credentials() {
+                                v.notice = e;
+                            } else {
+                                v.sign_out("");
+                            }
+                            cx.notify();
+                        }))),
+                ),
+            )
             .when(!self.sync_errors.is_empty(), |e| {
                 e.child(div().text_color(rgb(0x903618)).child(self.sync_errors.clone()))
             })
@@ -368,14 +497,38 @@ impl Render for InboxView {
                             ),
                     ),
             )
+            .into_any_element()
+    }
+}
+
+impl InboxView {
+    fn render_sign_in(&mut self, cx: &mut Context<Self>) -> Div {
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_3()
+            .bg(rgb(0xf5f7f5))
+            .text_color(rgb(0x192b25))
+            .p_4()
+            .child(div().text_2xl().child("Sahai"))
+            .child("T3 のサーバーのアドレスを入れて、ブラウザーで承認してください。")
+            .child(div().w(px(420.)).child(Input::new(&self.server)))
+            .child(
+                button("sign-in", if self.signing_in { "もう一度サインイン" } else { "ブラウザーでサインイン" })
+                    .on_click(cx.listener(|v, _, _, cx| {
+                        v.sign_in(cx);
+                        cx.notify();
+                    })),
+            )
+            .child(div().max_w(px(600.)).text_sm().text_color(rgb(0x477165)).child(self.sign_in_notice.clone()))
     }
 }
 
 fn main() {
     let mut projects: Vec<String> = std::env::args().skip(1).collect();
-    if projects.is_empty() {
-        projects.push(".".into());
-    }
     projects.sort();
     projects.dedup();
     Application::new().run(move |cx| {
