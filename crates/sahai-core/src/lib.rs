@@ -9,7 +9,7 @@ pub use auth::{Credentials, SignIn, server_address};
 pub use store::Store;
 pub use t3::{Mcp, SIGNED_OUT, T3};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// A thread as the inbox lists it.
@@ -64,6 +64,19 @@ pub struct Project {
     pub title: String,
     /// Its folder on the server.
     pub workspace_root: String,
+    /// The model its new threads start with; None leaves it to the client (T3's own app remembers the last one).
+    #[serde(default, rename = "defaultModelSelection")]
+    pub default_model: Option<Value>,
+}
+
+/// A model T3 can start a thread with.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Model {
+    /// The provider instance, such as `claudeAgent`.
+    pub provider: String,
+    pub provider_name: String,
+    pub id: String,
+    pub label: String,
 }
 
 impl Project {
@@ -154,6 +167,28 @@ struct Item {
     text_truncated: bool,
 }
 
+#[derive(Deserialize)]
+struct Capabilities {
+    providers: Vec<Provider>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Provider {
+    provider_instance_id: String,
+    display_name: String,
+    #[serde(default)]
+    models: Vec<ProviderModel>,
+    #[serde(default)]
+    constraints: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct ProviderModel {
+    id: String,
+    label: Option<String>,
+}
+
 fn parse<T: serde::de::DeserializeOwned>(tool: &str, value: Value) -> Result<T, String> {
     serde_json::from_value(value).map_err(|e| format!("T3 の {tool} の応答を読めません: {e}"))
 }
@@ -190,6 +225,23 @@ impl<C: T3> Inbox<C> {
             cursor = page.next_cursor;
         }
         Ok(projects)
+    }
+
+    /// The models of the providers that can start a thread. A provider with any constraint (such as being
+    /// disabled) is left out.
+    pub fn models(&self) -> Result<Vec<Model>, String> {
+        let capabilities: Capabilities = self.call("orchestrator_capabilities", json!({}))?;
+        let usable = capabilities.providers.into_iter().filter(|p| p.constraints.is_empty());
+        Ok(usable
+            .flat_map(|p| {
+                p.models.into_iter().map(move |m| Model {
+                    provider: p.provider_instance_id.clone(),
+                    provider_name: p.display_name.clone(),
+                    label: m.label.unwrap_or_else(|| m.id.clone()),
+                    id: m.id,
+                })
+            })
+            .collect())
     }
 
     /// The projects that `selectors` name (ids, or paths on the server), or every project without any. Each
@@ -298,15 +350,22 @@ impl<C: T3> Inbox<C> {
         Ok(Report { text, pending: read.thread.pending_request_count })
     }
 
-    /// Starts a thread in project `project_id`, or sends to thread `id` (queued after its current turn, as the T3
-    /// CLI does). Never retried: a failure may still have reached T3.
-    pub fn send(&self, project_id: &str, id: Option<&str>, prompt: &str) -> Result<(), String> {
+    /// Starts a thread in project `project_id` with `model` (None: the project's default), or sends to thread `id`
+    /// (queued after its current turn, as the T3 CLI does; `model` is ignored). Never retried: a failure may still
+    /// have reached T3.
+    pub fn send(&self, project_id: &str, id: Option<&str>, model: Option<&Model>, prompt: &str) -> Result<(), String> {
         if prompt.trim().is_empty() {
             return Err("依頼を入力してください。".into());
         }
         let (tool, args) = match id {
             Some(id) => ("t3_thread_send", json!({"threadId": id, "message": prompt, "mode": "queue"})),
-            None => ("t3_thread_launch", json!({"projectId": project_id, "title": title(prompt), "message": prompt})),
+            None => {
+                let mut args = json!({"projectId": project_id, "title": title(prompt), "message": prompt});
+                if let Some(m) = model {
+                    args["modelSelection"] = json!({"instanceId": m.provider, "model": m.id});
+                }
+                ("t3_thread_launch", args)
+            }
         };
         self.t3.call(tool, args).map(drop)
     }
@@ -539,9 +598,12 @@ mod tests {
             calls.lock().unwrap().push((tool.to_owned(), args));
             Ok(json!({}))
         });
-        inbox.send("alpha", None, "\n調べて\n詳しく").unwrap();
-        inbox.send("alpha", Some("th123"), "続けて").unwrap();
-        assert!(inbox.send("alpha", None, "  \n").is_err());
+        let model =
+            Model { provider: "claudeAgent".into(), provider_name: "Claude".into(), id: "m".into(), label: "M".into() };
+        inbox.send("alpha", None, None, "\n調べて\n詳しく").unwrap();
+        inbox.send("alpha", Some("th123"), Some(&model), "続けて").unwrap();
+        inbox.send("alpha", None, Some(&model), "作って").unwrap();
+        assert!(inbox.send("alpha", None, None, "  \n").is_err());
         assert_eq!(
             calls.into_inner().unwrap(),
             [
@@ -550,8 +612,31 @@ mod tests {
                     json!({"projectId": "alpha", "title": "調べて", "message": "\n調べて\n詳しく"})
                 ),
                 ("t3_thread_send".into(), json!({"threadId": "th123", "message": "続けて", "mode": "queue"})),
+                (
+                    "t3_thread_launch".into(),
+                    json!({"projectId": "alpha", "title": "作って", "message": "作って",
+                           "modelSelection": {"instanceId": "claudeAgent", "model": "m"}})
+                ),
             ]
         );
+    }
+
+    #[test]
+    fn models_of_usable_providers() {
+        let (inbox, _dir) = fixture(|tool: &str, _: Value| {
+            assert_eq!(tool, "orchestrator_capabilities");
+            Ok(json!({"runtimeMode": "approval-required", "providers": [
+                {"providerInstanceId": "codex", "displayName": "Codex", "constraints": [],
+                 "models": [{"id": "gpt", "options": []}, {"id": "gpt-mini", "label": "GPT mini"}]},
+                {"providerInstanceId": "grok", "displayName": "Grok", "models": [{"id": "grok"}],
+                 "constraints": ["Provider instance is disabled."]},
+                {"providerInstanceId": "cursor", "displayName": "Cursor", "models": []},
+            ]}))
+        });
+        let models: Vec<_> =
+            inbox.models().unwrap().into_iter().map(|m| (m.provider, m.provider_name, m.id, m.label)).collect();
+        let row = |p: &str, n: &str, id: &str, l: &str| (p.to_owned(), n.to_owned(), id.to_owned(), l.to_owned());
+        assert_eq!(models, [row("codex", "Codex", "gpt", "gpt"), row("codex", "Codex", "gpt-mini", "GPT mini")]);
     }
 
     #[test]
@@ -569,7 +654,7 @@ mod tests {
             calls.fetch_add(1, Ordering::SeqCst);
             Err("timeout".to_owned())
         });
-        assert!(inbox.send("a", None, "hello").is_err());
+        assert!(inbox.send("a", None, None, "hello").is_err());
         assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 }

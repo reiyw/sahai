@@ -6,7 +6,7 @@ use gpui_component::{
     Root,
     input::{Input, InputState},
 };
-use sahai_core::{Credentials, Inbox, Mcp, Project, Row, SIGNED_OUT, SignIn, Store};
+use sahai_core::{Credentials, Inbox, Mcp, Model, Project, Row, SIGNED_OUT, SignIn, Store};
 use std::{sync::Arc, time::Duration};
 
 #[derive(Clone, PartialEq)]
@@ -22,6 +22,11 @@ struct InboxView {
     selectors: Vec<String>,
     projects: Vec<Project>,
     project: usize,
+    /// What new threads can start with, loaded once per sign-in.
+    models: Vec<Model>,
+    loading_models: bool,
+    /// The model for new threads; None is the project's default. Kept from the last new thread.
+    model: Option<Model>,
     rows: Vec<Row>,
     filter: Filter,
     selected: Option<String>,
@@ -71,6 +76,9 @@ impl InboxView {
             selectors,
             projects: vec![],
             project: 0,
+            models: vec![],
+            loading_models: false,
+            model: Store::from_env().model(),
             rows: vec![],
             filter: Filter::Inbox,
             selected: None,
@@ -98,6 +106,7 @@ impl InboxView {
         self.inbox = None;
         self.rows.clear();
         self.projects.clear();
+        self.models.clear();
         self.selected = None;
         self.detail_version += 1;
         self.sync_errors.clear();
@@ -200,6 +209,9 @@ impl InboxView {
                                 snapshot.projects.iter().position(|p| Some(&p.id) == chosen.as_ref()).unwrap_or(0);
                         }
                         v.projects = snapshot.projects;
+                        if v.models.is_empty() {
+                            v.load_models(cx);
+                        }
                         let previous = v.current().map(|r| r.updated.clone());
                         v.rows = snapshot.rows;
                         if v.selected.is_some() && v.current().is_none() {
@@ -212,6 +224,25 @@ impl InboxView {
                     }
                     Err(e) if e == SIGNED_OUT => v.sign_out(e),
                     Err(e) => v.sync_errors = e,
+                }
+            },
+        );
+    }
+
+    fn load_models(&mut self, cx: &mut Context<Self>) {
+        if self.loading_models {
+            return;
+        }
+        self.loading_models = true;
+        self.request(
+            cx,
+            |inbox| inbox.models(),
+            |v, result, _| {
+                v.loading_models = false;
+                match result {
+                    Ok(models) => v.models = models,
+                    Err(e) if e == SIGNED_OUT => v.sign_out(e),
+                    Err(e) => v.notice = format!("モデルの一覧を取得できません: {e}"),
                 }
             },
         );
@@ -257,12 +288,25 @@ impl InboxView {
             self.notice = "送り先のプロジェクトがありません。".into();
             return;
         };
+        let model = if id.is_none() { self.model.clone() } else { None };
+        let project_default = self.projects.get(self.project).is_some_and(|p| p.default_model.is_some());
+        if id.is_none() && model.is_none() && !project_default {
+            self.notice = "モデルを選んでください。このプロジェクトには既定のモデルがありません。".into();
+            return;
+        }
         self.sending = true;
         self.notice = "送信中…".into();
         let sent = prompt.clone();
         self.request(
             cx,
-            move |inbox| inbox.send(&project, id.as_deref(), &prompt),
+            move |inbox| {
+                inbox.send(&project, id.as_deref(), model.as_ref(), &prompt)?;
+                // Only a model that started a thread is worth starting the next one with.
+                if let Some(model) = &model {
+                    let _ = Store::from_env().save_model(model);
+                }
+                Ok(())
+            },
             move |v, result, cx| {
                 v.sending = false;
                 match result {
@@ -393,6 +437,7 @@ impl Render for InboxView {
                         })),
                 );
             }
+            detail = detail.child(self.render_models(cx));
         }
         let inbox_active = self.filter == Filter::Inbox;
         let target =
@@ -501,7 +546,54 @@ impl Render for InboxView {
     }
 }
 
+fn chip(id: impl Into<ElementId>, label: impl Into<SharedString>, chosen: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .cursor_pointer()
+        .px_2()
+        .py_1()
+        .rounded_md()
+        .text_sm()
+        .bg(rgb(if chosen { 0xdcebe4 } else { 0xf7f9f8 }))
+        .hover(|s| s.bg(rgb(0xeaf2ee)))
+        .child(label.into())
+}
+
 impl InboxView {
+    /// The models to start the new thread with: the project's default when it has one, then every model T3
+    /// offers, as "provider · model".
+    fn render_models(&self, cx: &mut Context<Self>) -> Div {
+        let project_default = self.projects.get(self.project).is_some_and(|p| p.default_model.is_some());
+        let mut chips = div().flex().flex_wrap().gap_1();
+        if project_default {
+            chips = chips.child(chip("model-default", "プロジェクトの既定", self.model.is_none()).on_click(
+                cx.listener(|v, _, _, cx| {
+                    v.model = None;
+                    cx.notify();
+                }),
+            ));
+        }
+        for (i, model) in self.models.iter().enumerate() {
+            let chosen = self.model.as_ref().is_some_and(|m| m.provider == model.provider && m.id == model.id);
+            let picked = model.clone();
+            chips =
+                chips.child(chip(("model", i), format!("{} · {}", model.provider_name, model.label), chosen).on_click(
+                    cx.listener(move |v, _, _, cx| {
+                        v.model = Some(picked.clone());
+                        cx.notify();
+                    }),
+                ));
+        }
+        if self.models.is_empty() {
+            chips = chips.child(div().text_sm().child(if self.loading_models {
+                "モデルを取得中…"
+            } else {
+                "モデルはありません"
+            }));
+        }
+        div().flex().flex_col().gap_1().child(div().text_sm().text_color(rgb(0x477165)).child("モデル")).child(chips)
+    }
+
     fn render_sign_in(&mut self, cx: &mut Context<Self>) -> Div {
         div()
             .size_full()

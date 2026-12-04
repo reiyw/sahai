@@ -1,6 +1,6 @@
 //! What Sahai keeps: the results marked reviewed, and the sign-in. T3 holds the threads and conversations.
 
-use crate::auth::Credentials;
+use crate::{Model, auth::Credentials};
 use rusqlite::Connection;
 use std::{collections::HashSet, path::PathBuf};
 
@@ -60,6 +60,22 @@ impl Store {
             .map_err(|e| e.to_string())
     }
 
+    fn model_path(&self) -> PathBuf {
+        self.dir.join("model.json")
+    }
+
+    /// The model the last new thread was started with.
+    pub fn model(&self) -> Option<Model> {
+        serde_json::from_str(&std::fs::read_to_string(self.model_path()).ok()?).ok()
+    }
+
+    pub fn save_model(&self, model: &Model) -> Result<(), String> {
+        self.create_dir()?;
+        let text = serde_json::to_string_pretty(model).expect("plain data");
+        std::fs::write(self.model_path(), text)
+            .map_err(|e| format!("{} に保存できません: {e}", self.model_path().display()))
+    }
+
     fn credentials_path(&self) -> PathBuf {
         self.dir.join("credentials.json")
     }
@@ -98,6 +114,17 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_last_model_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("home"));
+        assert_eq!(store.model(), None);
+        let model =
+            Model { provider: "codex".into(), provider_name: "Codex".into(), id: "gpt".into(), label: "GPT".into() };
+        store.save_model(&model).unwrap();
+        assert_eq!(store.model(), Some(model));
+    }
 
     #[test]
     fn credentials_round_trip_and_stay_private() {
