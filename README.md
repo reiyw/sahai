@@ -108,6 +108,69 @@ sudo apt-get install g++ libfontconfig-dev libwayland-dev libxkbcommon-x11-dev l
 cargo run -p sahai -- /path/to/project
 ```
 
+### Android 版
+
+Android 版は作り始めたところです。いまはアプリの土台だけで、T3 のアドレスを確かめる画面しかありません。サインインと受信箱の画面はこれから作ります。
+
+当面は [Tauri 2](https://v2.tauri.app/) で作ります。最終的には Kotlin（Jetpack Compose）のネイティブアプリにして、`sahai-core` を UniFFI で呼ぶ予定です。
+
+- GPUI は Android で動きません。
+- Tauri なら、`sahai-core` をそのまま Rust から呼べます。画面は WebView なので、日本語入力も Android 標準のものが使えます。
+- ネイティブに移るときに書き直すのは画面だけです。そのため Tauri のコマンドは、素のデータを受け取って返す形に保ちます（UniFFI の関数にそのまま置き換えられるように）。
+
+構成は次のとおりです。
+
+- `android/ui/`: 画面。ビルド手順のない素の HTML と JavaScript で、`window.__TAURI__` からコマンドを呼びます。
+- `android/src-tauri/`: Rust 側。`sahai-core` を呼ぶ Tauri のコマンドです。リポジトリの workspace の外にあり、`Cargo.lock` も別です。デスクトップ版のビルドと CI に Tauri と WebView のライブラリを持ち込まないためです。
+- `android/src-tauri/gen/android/`: `tauri android init` が生成した Android（Gradle）のプロジェクトで、コミットしてあります。手を入れたのは、release 版をデバッグ鍵で署名する1行だけです（`app/build.gradle.kts`）。
+- アイコンの元画像は `android/icon/sahai.png` です。変えたら `npx tauri icon icon/sahai.png` で各サイズを作り直します。
+- Tauri の版は CLI（`package.json`）とクレート（`Cargo.toml`）で固定しています。上げるときは両方そろえます。
+
+APK は CI の `android` ジョブがビルドし、`sahai-android-aarch64` という artifact に1週間残します。対象は arm64 の端末です。
+
+- 署名は、ビルドしたマシンのデバッグ鍵です。CI のランナーは実行ごとに鍵を作り直すので、別の実行の APK は上書きインストールできません。いったんアンインストールしてから入れ直すことになり、そのときアプリのデータも消えます。
+- 固定の鍵を GitHub の secret に置けば解消しますが、まだ用意していません。
+- release 版にしているのは大きさのためです。debug 版は Rust を最適化せずデバッグ情報も残すので、APK が 300 MB になります。release 版は 12 MB 程度です。
+
+ローカルでビルドするには、JDK 17、Android SDK（`platform-tools`、`platforms`、`build-tools`）、NDK が要ります。`compileSdk` の platform は Gradle が自動で取ってきます。初回のビルドは数分かかります。
+
+```sh
+export JAVA_HOME=... ANDROID_HOME=... NDK_HOME=$ANDROID_HOME/ndk/<版>
+rustup target add aarch64-linux-android
+cd android
+npm ci
+npx tauri android build --apk --target aarch64
+```
+
+- `cargo fmt --all` は `android/src-tauri` を含みません。`cargo fmt --manifest-path android/src-tauri/Cargo.toml` を別に実行します。
+- clippy は Android 向けにかけます。C のコードをビルドするクレート（ring と rusqlite）のために、NDK の clang を指定します。
+
+  ```sh
+  CC_aarch64_linux_android=$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang \
+  AR_aarch64_linux_android=$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar \
+  cargo clippy --manifest-path android/src-tauri/Cargo.toml --target aarch64-linux-android -- -D warnings
+  ```
+
+
+開発用の VM には、エミュレーターまで入っています。
+
+- 場所: SDK は `~/Android/Sdk`、JDK 17 は `~/Android/jdk-17` です。T3 Code も、`ANDROID_HOME` がなければ `~/Android/Sdk` を探します。
+- AVD: `Sahai_Pixel_6`（Android 16、x86_64）です。
+- 動画: T3 の Device パネルで動画を流すための `ffmpeg`（libx264 つき）も入れてあります。
+- KVM の権限: ユーザーを `kvm` グループに入れました。再ログインまでは `/dev/kvm` の ACL で使えるようにしています。
+- エミュレーター向けのビルド: エミュレーターは x86_64 なので、`--target x86_64` でビルドします。
+- 起動: エージェントが画面なしで起動するときは、次のようにします。
+
+```sh
+~/Android/Sdk/emulator/emulator -avd Sahai_Pixel_6 -no-window -no-audio -no-snapshot-save -gpu swiftshader_indirect &
+adb install -r src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
+adb shell monkey -p io.github.reiyw.sahai -c android.intent.category.LAUNCHER 1
+adb exec-out screencap -p > screen.png
+```
+
+- 初回起動では WebView の準備に数秒かかり、その間は白い画面です。
+- T3 の Device パネルとエージェント用の `device_*` ツールを使うには、T3 の Settings → Integrations → Devices で、Device hub と Agent device access をオンにします（[devices.md](https://github.com/pingdotgg/t3code/blob/main/docs/user/devices.md)）。
+
 ### リリース
 
 `Cargo.toml` の `workspace.package.version` を上げてマージし、そのコミットに `v<version>` のタグを付けて push します。`.github/workflows/release.yml` が Windows 版と macOS 版をビルドし、GitHub の release に載せます。タグと `Cargo.toml` の版が違うと失敗します。

@@ -1,7 +1,7 @@
 # On every push to main and every pull request: formatting and the core's tests, then the app built, linted and
 # tested on Linux, Windows and macOS. GPUI cannot be cross-built (README.md), so each platform builds on its own
-# runner. The Windows and macOS binaries stay as the run's artifacts for a week, to try a pull request on those
-# machines before merging it.
+# runner. The Android app (android/) is built as an APK on Linux. The Windows, macOS and Android builds stay as the
+# run's artifacts for a week, to try a pull request on those machines before merging it.
 #
 # A new push does not cancel the runs of earlier ones: runners are free for a public repository, and each push's
 # results and binaries stay.
@@ -62,5 +62,37 @@ jobs:
         with:
           name: ${{ matrix.artifact }}
           path: ${{ matrix.binary }}
+          retention-days: 7
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The runner's own Android SDK and NDK, and its JDK 17 for Gradle.
+      - run: |
+          echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+      - run: rustup toolchain install && rustup target add aarch64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: android/src-tauri
+      - run: cargo fmt --manifest-path android/src-tauri/Cargo.toml --check
+      - run: npm ci
+        working-directory: android
+      # Gradle's own downloads (the plugins and AndroidX libraries), from a cache written by runs on main: Maven
+      # Central answers runners' bursts with 429. 'basic' is the plain GitHub Actions cache.
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-provider: basic
+      # Release Rust, signed with the runner's debug key (README.md, "Android 版"). Phones are arm64.
+      - run: npx tauri android build --apk --target aarch64 --ci
+        working-directory: android
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sahai-android-aarch64
+          path: android/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
           retention-days: 7
           if-no-files-found: error
