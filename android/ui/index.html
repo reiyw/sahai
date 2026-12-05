@@ -2,20 +2,86 @@
 <html lang="ja">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>Sahai</title>
     <link rel="stylesheet" href="style.css" />
     <script type="module" src="main.js"></script>
   </head>
   <body>
-    <main>
-      <h1>Sahai</h1>
-      <p>Android 版は準備中です。いまは T3 のアドレスの確認だけができます。</p>
-      <form id="server">
-        <input id="address" type="text" inputmode="url" autocomplete="off" placeholder="https://<マシン名>.<tailnet>.ts.net" />
-        <button type="submit">確認</button>
+    <!-- Sign-in: the server's address, then T3's approval page in this window. -->
+    <section id="signin" hidden>
+      <header><h1>Sahai</h1></header>
+      <div class="body">
+        <p>T3 のアドレスを入力してサインインします。T3 の承認ページが開くので、T3 で作ったサインイン用のコードを入れて承認してください。承認するとこの画面に戻ります。</p>
+        <form id="signin-form" class="row">
+          <input id="address" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"
+                 placeholder="https://<マシン名>.<tailnet>.ts.net" />
+          <button id="signin-button" type="submit">サインイン</button>
+        </form>
+        <p id="signin-notice" class="notice" role="status"></p>
+      </div>
+    </section>
+
+    <!-- The inbox: threads that need a person, or every thread. -->
+    <section id="inbox" hidden>
+      <header>
+        <h1>Sahai</h1>
+        <div class="actions">
+          <button id="refresh" type="button">更新</button>
+          <button id="signout" type="button" class="quiet">サインアウト</button>
+        </div>
+      </header>
+      <nav class="tabs">
+        <button id="tab-inbox" type="button" class="tab chosen">要対応</button>
+        <button id="tab-all" type="button" class="tab">すべて</button>
+      </nav>
+      <p id="sync-errors" class="error" hidden></p>
+      <ul id="threads" class="body"></ul>
+      <button id="new" type="button" class="floating">＋ 新しい依頼</button>
+    </section>
+
+    <!-- One thread: its latest reply, and a request to add to it. -->
+    <section id="thread" hidden>
+      <header>
+        <button type="button" class="back quiet">← 戻る</button>
+      </header>
+      <div class="body">
+        <p id="thread-meta" class="meta"></p>
+        <h2 id="thread-title"></h2>
+        <div class="row wrap">
+          <button id="open-link" type="button" hidden>T3 で開く</button>
+          <button id="ack" type="button" hidden>確認済みにする</button>
+        </div>
+        <div id="report" class="report"></div>
+      </div>
+      <form class="composer" data-target="thread">
+        <textarea placeholder="T3 に依頼する内容…" rows="3"></textarea>
+        <div class="row">
+          <p class="notice" role="status"></p>
+          <button type="submit">このスレッドに追加依頼</button>
+        </div>
       </form>
-      <p id="result" role="status"></p>
-    </main>
+    </section>
+
+    <!-- A new thread: which project, which model, and the request. -->
+    <section id="compose" hidden>
+      <header>
+        <button type="button" class="back quiet">← 戻る</button>
+      </header>
+      <div class="body">
+        <h2>新しい依頼</h2>
+        <h3>プロジェクト</h3>
+        <div id="projects" class="chips"></div>
+        <h3>モデル</h3>
+        <div id="models" class="chips"></div>
+      </div>
+      <form class="composer" data-target="new">
+        <textarea placeholder="T3 に依頼する内容…" rows="4"></textarea>
+        <div class="row">
+          <p class="notice" role="status"></p>
+          <button type="submit">新規スレッドに送信</button>
+        </div>
+      </form>
+    </section>
   </body>
 </html>

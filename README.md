@@ -110,7 +110,30 @@ cargo run -p sahai -- /path/to/project
 
 ### Android 版
 
-Android 版は作り始めたところです。いまはアプリの土台だけで、T3 のアドレスを確かめる画面しかありません。サインインと受信箱の画面はこれから作ります。
+Android 版でできることは、デスクトップ版とほぼ同じです。
+
+- サインイン
+- 受信箱（要対応／すべて）
+- スレッドの最新の返答
+- 確認済みにする操作
+- 新しい依頼と、スレッドへの追加の依頼
+
+デスクトップ版との違いは次のとおりです。
+
+- 対象のプロジェクトは選べず、サーバーのすべてのプロジェクトが対象です。
+- 「ID をコピー」はありません。
+- 「T3 で開く」は http(s) のリンクだけを開きます。
+
+スマートフォンから T3 へは Tailscale でつなぎます。アドレスは `https://<マシン名>.<tailnet>.ts.net` の形です。
+
+サインインは、デスクトップ版と同じ `sahai-core` の OAuth（ループバックへのリダイレクト）です。ただし、T3 の承認ページはブラウザーではなくアプリの画面の中で開きます。
+
+- 理由: ブラウザーが前面にいるあいだ、Android はアプリを凍結します。Android 14 以降の、裏に回ったアプリの凍結です。凍結されると、`sahai-core` が `127.0.0.1` で待つリダイレクトに応答できず、承認ページが「Approving...」のまま止まります。
+- 流れ: アプリの窓が承認ページに移ります。承認か拒否のあと（または 5 分で）、Rust 側が窓をアプリの画面に戻します。サインインできなかったときは、理由を `?signin_error=` で画面に渡します。
+- 戻る操作: アプリの画面を読み込むたびに WebView の履歴を消します（`forget_history`）。消さないと、Android の戻る操作で、終わったサインインの承認ページやリダイレクト先に戻れてしまいます。
+- 平文の HTTP: release 版の Android は平文の HTTP を禁じます。リダイレクト先の `http://127.0.0.1:<port>/callback` を読めるように、`127.0.0.1` と `localhost` だけを許可しています（`gen/android/app/src/main/res/xml/network_security_config.xml`）。T3 のアドレス自体は https にします。
+- アドレス: 最後に入力したアドレスを WebView の `localStorage` に覚えます。
+- 保存先: サインインの情報と確認済みの記録は、アプリ専用のデータフォルダーに `sahai-core` の `Store` で保存します。
 
 当面は [Tauri 2](https://v2.tauri.app/) で作ります。最終的には Kotlin（Jetpack Compose）のネイティブアプリにして、`sahai-core` を UniFFI で呼ぶ予定です。
 
@@ -122,7 +145,9 @@ Android 版は作り始めたところです。いまはアプリの土台だけ
 
 - `android/ui/`: 画面。ビルド手順のない素の HTML と JavaScript で、`window.__TAURI__` からコマンドを呼びます。
 - `android/src-tauri/`: Rust 側。`sahai-core` を呼ぶ Tauri のコマンドです。リポジトリの workspace の外にあり、`Cargo.lock` も別です。デスクトップ版のビルドと CI に Tauri と WebView のライブラリを持ち込まないためです。
-- `android/src-tauri/gen/android/`: `tauri android init` が生成した Android（Gradle）のプロジェクトで、コミットしてあります。手を入れたのは、release 版をデバッグ鍵で署名する1行だけです（`app/build.gradle.kts`）。
+- `android/src-tauri/gen/android/`: `tauri android init` が生成した Android（Gradle）のプロジェクトで、コミットしてあります。手を入れたのは次の 2 か所です。
+  - release 版をデバッグ鍵で署名する 1 行（`app/build.gradle.kts`）。
+  - ループバックにだけ平文の HTTP を許す設定（`AndroidManifest.xml` と `res/xml/network_security_config.xml`）。
 - アイコンの元画像は `android/icon/sahai.png` です。変えたら `npx tauri icon icon/sahai.png` で各サイズを作り直します。
 - Tauri の版は CLI（`package.json`）とクレート（`Cargo.toml`）で固定しています。上げるときは両方そろえます。
 
@@ -157,24 +182,27 @@ npx tauri android build --apk --target aarch64
 - 場所: SDK は `~/Android/Sdk`、JDK 17 は `~/Android/jdk-17` です。T3 Code も、`ANDROID_HOME` がなければ `~/Android/Sdk` を探します。
 - AVD: `Sahai_Pixel_6`（Android 16、x86_64）です。
 - 動画: T3 の Device パネルで動画を流すための `ffmpeg`（libx264 つき）も入れてあります。
-- KVM の権限: ユーザーを `kvm` グループに入れてあります。ただし、グループに入る前から動いているプロセスと、そこから起動したプロセスには、この権限がありません。T3 Code もその一つです。
-  そのため、いまは `sudo setfacl -m u:$USER:rw /dev/kvm` で権限を足しています。この ACL は、画面へのログインやログアウトがあると消えます。
-  エミュレーターが「This user doesn't have permissions to use KVM」で止まったら、ACL を付け直すか、T3 Code を再ログイン後のセッションから起動し直します。
+- KVM の権限: ユーザーを `kvm` グループに入れてあります。
+  - グループに入る前から動いているプロセスと、そこから起動したプロセスには、この権限がありません。T3 Code もその一つです。
+  - `sg kvm -c '...'` で起動すれば、グループの権限で動きます。
+  - `sudo setfacl -m u:$USER:rw /dev/kvm` でも権限を足せます。ただし、この ACL はエミュレーターを止めたときや、画面へのログインやログアウトで消えます。
+- GPU: T3 の Device パネルは、エミュレーターを `-gpu auto` で起動します。この VM ではそれだと Chrome の GPU プロセスが落ち続けて、Chrome の画面が止まります（Sahai の WebView は描けます）。Chrome を使うときは、`-gpu swiftshader_indirect` を付けて自分で起動します。
 - エミュレーター向けのビルド: エミュレーターは x86_64 なので、`--target x86_64` でビルドします。
-- 起動: エージェントが画面なしで起動するときは、次のようにします。
+- 起動: エージェントが画面なしで起動するときは、次のようにします。起動したあと T3 の `device_open` に `emulator-5554` を渡すと、Device パネルにつながります。
 
 ```sh
-~/Android/Sdk/emulator/emulator -avd Sahai_Pixel_6 -no-window -no-audio -no-snapshot-save -gpu swiftshader_indirect &
-adb install -r src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
-adb shell monkey -p io.github.reiyw.sahai -c android.intent.category.LAUNCHER 1
-adb exec-out screencap -p > screen.png
+sg kvm -c "$HOME/Android/Sdk/emulator/emulator -avd Sahai_Pixel_6 -no-window -no-audio -no-snapshot-save -gpu swiftshader_indirect -port 5554" &
+adb wait-for-device
 ```
+
+- T3 につなぐ: このマシンの T3（`127.0.0.1:3773`）にエミュレーターの中から届くよう、`adb reverse tcp:3773 tcp:3773` で転送します。アプリには `http://127.0.0.1:3773` を入力します。
+- 承認: 承認ページのサインイン用のコードは `t3 auth pairing create` で作ります。依頼を送れるのは、「What it may do」で Supervised 以上を選んだときです。確かめたあとは、`t3 auth session list` で Sahai のセッションを探し、`t3 auth session revoke` で取り消します。
 
 - 初回起動では WebView の準備に数秒かかり、その間は白い画面です。
 - T3 の Device パネルとエージェント用の `device_*` ツールを使うには、T3 の Settings → Integrations → Devices で、Device hub と Agent device access をオンにします（[devices.md](https://github.com/pingdotgg/t3code/blob/main/docs/user/devices.md)）。
 - T3 のデバイス機能は `avdmanager` を呼びます。T3 の PATH に `java` がないと、エミュレーターの起動が「Failed while waiting for Sahai_Pixel_6 to come online」で失敗します。
   開発用の VM では、`~/.local/bin/java` から `~/Android/jdk-17/bin/java` へのシンボリックリンクを置いて解決しています。
-- T3 の `agent-device snapshot` は、Sahai の画面を 1 つの WebView としてしか返しません。入力欄やボタンは、スクリーンショットの座標を指定して操作します。
+- T3 の `agent-device snapshot -i` は、WebView の中の入力欄やボタンも `@e` の番号で返します。ただし、ページを読み込んだ直後は WebView 1 つしか返さないことがあります。そのときは少し待つか、スクリーンショットの座標を指定して操作します。
 
 ### リリース
 
