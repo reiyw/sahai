@@ -1,0 +1,4 @@
+/node_modules/
+/src-tauri/target/
+# Written by every build from the capabilities and plugins.
+/src-tauri/gen/schemas/
