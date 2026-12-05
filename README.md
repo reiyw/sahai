@@ -151,7 +151,25 @@ npx tauri android build --apk --target aarch64
   cargo clippy --manifest-path android/src-tauri/Cargo.toml --target aarch64-linux-android -- -D warnings
   ```
 
-- 開発用の VM では、ユーザーが `kvm` グループに入っていないのでエミュレーターを動かせません。動作は実機で確かめます。
+
+開発用の VM には、エミュレーターまで入っています。
+
+- 場所: SDK は `~/Android/Sdk`、JDK 17 は `~/Android/jdk-17` です。T3 Code も、`ANDROID_HOME` がなければ `~/Android/Sdk` を探します。
+- AVD: `Sahai_Pixel_6`（Android 16、x86_64）です。
+- 動画: T3 の Device パネルで動画を流すための `ffmpeg`（libx264 つき）も入れてあります。
+- KVM の権限: ユーザーを `kvm` グループに入れました。再ログインまでは `/dev/kvm` の ACL で使えるようにしています。
+- エミュレーター向けのビルド: エミュレーターは x86_64 なので、`--target x86_64` でビルドします。
+- 起動: エージェントが画面なしで起動するときは、次のようにします。
+
+```sh
+~/Android/Sdk/emulator/emulator -avd Sahai_Pixel_6 -no-window -no-audio -no-snapshot-save -gpu swiftshader_indirect &
+adb install -r src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
+adb shell monkey -p io.github.reiyw.sahai -c android.intent.category.LAUNCHER 1
+adb exec-out screencap -p > screen.png
+```
+
+- 初回起動では WebView の準備に数秒かかり、その間は白い画面です。
+- T3 の Device パネルとエージェント用の `device_*` ツールを使うには、T3 の Settings → Integrations → Devices で、Device hub と Agent device access をオンにします（[devices.md](https://github.com/pingdotgg/t3code/blob/main/docs/user/devices.md)）。
 
 ### リリース
 
