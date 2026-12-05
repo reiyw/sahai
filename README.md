@@ -157,7 +157,9 @@ npx tauri android build --apk --target aarch64
 - 場所: SDK は `~/Android/Sdk`、JDK 17 は `~/Android/jdk-17` です。T3 Code も、`ANDROID_HOME` がなければ `~/Android/Sdk` を探します。
 - AVD: `Sahai_Pixel_6`（Android 16、x86_64）です。
 - 動画: T3 の Device パネルで動画を流すための `ffmpeg`（libx264 つき）も入れてあります。
-- KVM の権限: ユーザーを `kvm` グループに入れました。再ログインまでは `/dev/kvm` の ACL で使えるようにしています。
+- KVM の権限: ユーザーを `kvm` グループに入れてあります。ただし、グループに入る前から動いているプロセスと、そこから起動したプロセスには、この権限がありません。T3 Code もその一つです。
+  そのため、いまは `sudo setfacl -m u:$USER:rw /dev/kvm` で権限を足しています。この ACL は、画面へのログインやログアウトがあると消えます。
+  エミュレーターが「This user doesn't have permissions to use KVM」で止まったら、ACL を付け直すか、T3 Code を再ログイン後のセッションから起動し直します。
 - エミュレーター向けのビルド: エミュレーターは x86_64 なので、`--target x86_64` でビルドします。
 - 起動: エージェントが画面なしで起動するときは、次のようにします。
 
@@ -170,6 +172,9 @@ adb exec-out screencap -p > screen.png
 
 - 初回起動では WebView の準備に数秒かかり、その間は白い画面です。
 - T3 の Device パネルとエージェント用の `device_*` ツールを使うには、T3 の Settings → Integrations → Devices で、Device hub と Agent device access をオンにします（[devices.md](https://github.com/pingdotgg/t3code/blob/main/docs/user/devices.md)）。
+- T3 のデバイス機能は `avdmanager` を呼びます。T3 の PATH に `java` がないと、エミュレーターの起動が「Failed while waiting for Sahai_Pixel_6 to come online」で失敗します。
+  開発用の VM では、`~/.local/bin/java` から `~/Android/jdk-17/bin/java` へのシンボリックリンクを置いて解決しています。
+- T3 の `agent-device snapshot` は、Sahai の画面を 1 つの WebView としてしか返しません。入力欄やボタンは、スクリーンショットの座標を指定して操作します。
 
 ### リリース
 
