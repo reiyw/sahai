@@ -14,6 +14,16 @@ val tauriProperties = Properties().apply {
     }
 }
 
+// The app's own signing key (README.md, "Android 版"), named by gen/android/keystore.properties: CI writes it from
+// the repository's secrets, and a machine that has the key keeps one by hand. Without it (a fork's pull request, a
+// machine without the key), release builds are signed with the debug key instead.
+val keystoreProperties = Properties().apply {
+    val propFile = rootProject.file("keystore.properties")
+    if (propFile.exists()) {
+        propFile.inputStream().use { load(it) }
+    }
+}
+
 android {
     compileSdk = 37
     namespace = "io.github.reiyw.sahai"
@@ -24,6 +34,16 @@ android {
         targetSdk = 37
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+    }
+    signingConfigs {
+        if (!keystoreProperties.isEmpty) {
+            create("release") {
+                storeFile = file(keystoreProperties.getProperty("storeFile"))
+                storePassword = keystoreProperties.getProperty("password")
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("password")
+            }
+        }
     }
     buildTypes {
         getByName("debug") {
@@ -39,9 +59,7 @@ android {
             }
         }
         getByName("release") {
-            // Signed with the building machine's debug key until the app has a key of its own (README.md,
-            // "Android 版"). Each CI runner makes a new one, so a build from another run does not install over it.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
             optimization {
                enable = true
             }
