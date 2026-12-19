@@ -154,6 +154,8 @@ Android 版でできることは、デスクトップ版とほぼ同じです。
 
 APK は CI の `android` ジョブがビルドし、`sahai-android-aarch64` という artifact に1週間残します。対象は arm64 の端末です。
 
+- 公開: main への push で CI がすべて通ると、その APK を `android-v<version>` という GitHub の release に載せます（`android-release` ジョブ）。デスクトップ版の release（`v<version>`）とは別で、「Latest」にはなりません。
+- 版: `<tauri.conf.json の版の上 2 桁>.<CI の実行番号>` です。`versionCode` も実行番号から作るので、後の CI でできた APK ほど新しい版になります。手元でビルドした APK は `tauri.conf.json` の版のままなので、CI の APK の上には入りません。
 - 署名はアプリ専用の鍵です。どの実行の APK も、前に入れたものの上にそのままインストールでき、サインインも残ります。
   - 鍵の SHA-256: `3a68344cfe6dd83f699a515edb5f445d83df9f68b461c233fa6fc2bdd7d7f814`。CI の `android` ジョブが、ビルドした APK の値をログに出します。
   - CI は、リポジトリの secret `ANDROID_KEYSTORE_BASE64`（鍵ファイルを base64 にしたもの）と `ANDROID_KEYSTORE_PASSWORD` から `gen/android/keystore.properties` を書きます。
