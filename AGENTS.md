@@ -8,6 +8,8 @@
 - `cargo fmt --all`, and `cargo clippy --workspace --all-targets -- -D warnings` where GPUI's Linux packages are
   installed (otherwise `-p sahai-core`), before pushing.
   The Android app's crate is outside the workspace: format and lint it as README.md, "Android 版", says.
+- A change to the Android app is tried on the emulator before it is handed over: every screen, both ways back from
+  it, and typing with the real keyboard (README.md, "Android 版"). Repeat it after the last change, not only once.
 - What someone needs to carry on goes in README.md, committed with the change: decisions and why, pitfalls, and
   state the code does not show. Write it as things are now; rewrite old text in place instead of appending.
   Never keep it in a harness's own memory.
