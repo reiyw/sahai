@@ -90,8 +90,10 @@ struct Session {
     notice: String,
 }
 
+/// The saved sign-in. The app's page calls this once, each time it has loaded.
 #[tauri::command]
-fn session(app: State<'_, App>) -> Session {
+fn session(window: WebviewWindow, app: State<'_, App>) -> Session {
+    forget_history(&window);
     // The app's page loads again after a sign-in, or when the person went back from T3's approval page: either way
     // a sign-in still waiting is abandoned, and must not navigate away from here later.
     app.sign_in_attempt.fetch_add(1, Ordering::SeqCst);
@@ -312,7 +314,10 @@ fn open_link(app: tauri::AppHandle, url: String) -> Answer<()> {
 
 /// Forgets the pages before the app's own once it has loaded again: T3's approval page and the loopback reply of
 /// a sign-in. Otherwise Android's back gesture leads from the app to those pages, whose sign-in is over.
-fn forget_history<R: tauri::Runtime>(webview: &tauri::Webview<R>) {
+///
+/// Not from Tauri's `on_page_load`: Android's WebView also reports a page as finished on `history.pushState`, so
+/// that would drop the history of the app's own screens, and there would be no way back from them.
+fn forget_history(webview: &WebviewWindow) {
     #[cfg(target_os = "android")]
     let _ = webview.with_webview(|platform| {
         platform.jni_handle().exec(|env, _activity, webview| {
@@ -327,13 +332,6 @@ fn forget_history<R: tauri::Runtime>(webview: &tauri::Webview<R>) {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .on_page_load(|webview, payload| {
-            if payload.event() == tauri::webview::PageLoadEvent::Finished
-                && payload.url().host_str() == Some("tauri.localhost")
-            {
-                forget_history(webview);
-            }
-        })
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             app.manage(App { dir, inbox: Mutex::new(None), sign_in_attempt: AtomicU64::new(0) });
