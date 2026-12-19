@@ -148,7 +148,7 @@ Android 版でできることは、デスクトップ版とほぼ同じです。
 - `android/src-tauri/gen/android/`: `tauri android init` が生成した Android（Gradle）のプロジェクトで、コミットしてあります。手を入れたのは次の 3 か所です。
   - release 版をデバッグ鍵で署名する 1 行（`app/build.gradle.kts`）。
   - ループバックにだけ平文の HTTP を許す設定（`AndroidManifest.xml` と `res/xml/network_security_config.xml`）。
-  - キーボードの分だけ画面を縮める処理（`MainActivity.kt`）。
+  - キーボードの分だけ画面を縮める処理（`MainActivity.kt` と、`AndroidManifest.xml` の `windowSoftInputMode`）。
 - アイコンの元画像は `android/icon/sahai.png` です。変えたら `npx tauri icon icon/sahai.png` で各サイズを作り直します。
 - Tauri の版は CLI（`package.json`）とクレート（`Cargo.toml`）で固定しています。上げるときは両方そろえます。
 

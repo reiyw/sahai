@@ -62,13 +62,16 @@ for (const back of document.querySelectorAll(".back")) {
 
 /** Back to the sign-in screen, with `notice` on it. */
 function signedOut(notice) {
+  // From a screen on top of the inbox, drop its history entry as well: Android's back is to close the app here.
+  if ($("signin").hidden && ["thread", "compose"].includes(history.state?.screen)) {
+    history.back();
+  }
   state.threads = [];
   state.projects = [];
   state.models = [];
   state.modelsLoaded = false;
   state.selected = null;
   setNotice($("signin-notice"), notice, Boolean(notice));
-  history.replaceState(null, "");
   show("signin");
 }
 
@@ -303,10 +306,14 @@ $("ack").addEventListener("click", async () => {
   if (!thread) {
     return;
   }
+  const entry = history.state;
   $("ack").disabled = true;
   try {
     await call("ack", { thread });
-    history.back();
+    // Not if the person has already left this screen: that would close the one they went on to.
+    if (history.state === entry) {
+      history.back();
+    }
     await sync();
   } catch (error) {
     alert(message(error));
@@ -431,13 +438,18 @@ for (const form of document.querySelectorAll(".composer")) {
       }
       args = { project: project.id, id: null, model: state.model, prompt };
     }
+    const entry = history.state;
     button.disabled = true;
     setNotice(notice, "送信中…");
     try {
       await call("send", args);
-      textarea.value = "";
+      // The person may have gone on to type the next request meanwhile.
+      if (textarea.value === prompt) {
+        textarea.value = "";
+      }
       setNotice(notice, "T3 が依頼を受け付けました。");
-      if (!toThread) {
+      // As for ack: only if this screen is still the one shown.
+      if (!toThread && history.state === entry) {
         state.filter = "all";
         history.back();
       }
