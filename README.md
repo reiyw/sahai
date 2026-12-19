@@ -158,6 +158,7 @@ APK は CI の `android` ジョブがビルドし、`sahai-android-aarch64` と�
 - 更新: スマートフォンには [Obtainium](https://github.com/ImranR98/Obtainium) で入れます。Obtainium が release を見張り、新しい APK を裏で入れます。
   - 登録: Obtainium の Add に `https://github.com/reiyw/sahai` を入れます。設定は初期値のままで、6 時間ごとに確かめます。デスクトップ版の release は APK がないので読み飛ばされます。
   - 裏で入るのは Android 12 以降で、Obtainium から入れたものだけです。手で入れた APK がある場合も、Obtainium から一度更新すれば対象になります。
+  - 電池: Android の設定で、Obtainium の電池の使用を「制限なし」にします。しばらく開かないでいると、Android が Obtainium を使われていないアプリとみなして裏の処理を止め、更新が入らなくなるためです。
   - Google は、確認を受けていない開発者のアプリのインストールを、認定 Android 端末で制限する予定です（2027 年に世界へ拡大）。Obtainium の開発者は確認を受けないとしているので、使えなくなったら別の方法に変えます。
 - 版: `<tauri.conf.json の版の上 2 桁>.<CI の実行番号>` です。`versionCode` も実行番号から作るので、後の CI でできた APK ほど新しい版になります。手元でビルドした APK は `tauri.conf.json` の版のままなので、CI の APK の上には入りません。
 - 署名はアプリ専用の鍵です。どの実行の APK も、前に入れたものの上にそのままインストールでき、サインインも残ります。
