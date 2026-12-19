@@ -443,11 +443,13 @@ for (const form of document.querySelectorAll(".composer")) {
     setNotice(notice, "送信中…");
     try {
       await call("send", args);
-      // The person may have gone on to type the next request meanwhile.
-      if (textarea.value === prompt) {
+      // The person may have gone on to type the next request meanwhile. Keep it, and on a screen opened since,
+      // do not say that T3 has accepted it.
+      const sent = textarea.value === prompt;
+      if (sent) {
         textarea.value = "";
       }
-      setNotice(notice, "T3 が依頼を受け付けました。");
+      setNotice(notice, sent || history.state === entry ? "T3 が依頼を受け付けました。" : "");
       // As for ack: only if this screen is still the one shown.
       if (!toThread && history.state === entry) {
         state.filter = "all";
