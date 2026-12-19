@@ -146,7 +146,7 @@ Android 版でできることは、デスクトップ版とほぼ同じです。
 - `android/ui/`: 画面。ビルド手順のない素の HTML と JavaScript で、`window.__TAURI__` からコマンドを呼びます。
 - `android/src-tauri/`: Rust 側。`sahai-core` を呼ぶ Tauri のコマンドです。リポジトリの workspace の外にあり、`Cargo.lock` も別です。デスクトップ版のビルドと CI に Tauri と WebView のライブラリを持ち込まないためです。
 - `android/src-tauri/gen/android/`: `tauri android init` が生成した Android（Gradle）のプロジェクトで、コミットしてあります。手を入れたのは次の 3 か所です。
-  - release 版をデバッグ鍵で署名する 1 行（`app/build.gradle.kts`）。
+  - release 版の署名の設定（`app/build.gradle.kts`）。
   - ループバックにだけ平文の HTTP を許す設定（`AndroidManifest.xml` と `res/xml/network_security_config.xml`）。
   - キーボードの分だけ画面を縮める処理（`MainActivity.kt` と、`AndroidManifest.xml` の `windowSoftInputMode`）。
 - アイコンの元画像は `android/icon/sahai.png` です。変えたら `npx tauri icon icon/sahai.png` で各サイズを作り直します。
