@@ -154,7 +154,11 @@ Android 版でできることは、デスクトップ版とほぼ同じです。
 
 APK は CI の `android` ジョブがビルドし、`sahai-android-aarch64` という artifact に1週間残します。対象は arm64 の端末です。
 
-- 公開: main への push で CI がすべて通ると、その APK を `android-v<version>` という GitHub の release に載せます（`android-release` ジョブ）。デスクトップ版の release（`v<version>`）とは別で、「Latest」にはなりません。
+- 公開: main への push で CI がすべて通ると、その APK を `android-v<version>` という GitHub の release に載せます（`android-release` ジョブ）。デスクトップ版の release（`v<version>`）とは別です。デスクトップ版の release があれば、そちらが「Latest」になります。
+- 更新: スマートフォンには [Obtainium](https://github.com/ImranR98/Obtainium) で入れます。Obtainium が release を見張り、新しい APK を裏で入れます。
+  - 登録: Obtainium の Add に `https://github.com/reiyw/sahai` を入れます。設定は初期値のままで、6 時間ごとに確かめます。デスクトップ版の release は APK がないので読み飛ばされます。
+  - 裏で入るのは Android 12 以降で、Obtainium から入れたものだけです。手で入れた APK がある場合も、Obtainium から一度更新すれば対象になります。
+  - Google は、確認を受けていない開発者のアプリのインストールを、認定 Android 端末で制限する予定です（2027 年に世界へ拡大）。Obtainium の開発者は確認を受けないとしているので、使えなくなったら別の方法に変えます。
 - 版: `<tauri.conf.json の版の上 2 桁>.<CI の実行番号>` です。`versionCode` も実行番号から作るので、後の CI でできた APK ほど新しい版になります。手元でビルドした APK は `tauri.conf.json` の版のままなので、CI の APK の上には入りません。
 - 署名はアプリ専用の鍵です。どの実行の APK も、前に入れたものの上にそのままインストールでき、サインインも残ります。
   - 鍵の SHA-256: `3a68344cfe6dd83f699a515edb5f445d83df9f68b461c233fa6fc2bdd7d7f814`。CI の `android` ジョブが、ビルドした APK の値をログに出します。
@@ -163,7 +167,7 @@ APK は CI の `android` ジョブがビルドし、`sahai-android-aarch64` と�
   - このファイルがないとき（フォークからの pull request、鍵のないマシン）は、デバッグ鍵で署名します。その APK は、アプリ専用の鍵の APK の上には入りません。
   - 鍵の元は開発用の VM の `~/.config/sahai/`（`android-release.jks` とパスワードの `android-release.password`）にあり、VM の `gen/android/keystore.properties` もこれを指しています。
   - secret は GitHub から読み出せません。鍵ファイルとパスワードは VM の外にも控えておきます。鍵をなくすと、次の APK は一度アンインストールしないと入りません（アプリのデータも消えます）。
-- release 版にしているのは大きさのためです。debug 版は Rust を最適化せずデバッグ情報も残すので、APK が 300 MB になります。release 版は 12 MB 程度です。
+- release 版にしているのは大きさのためです。debug 版は Rust を最適化せずデバッグ情報も残すので、APK が 300 MB になります。release 版は 18 MB 程度です。
 
 ローカルでビルドするには、JDK 17、Android SDK（`platform-tools`、`platforms`、`build-tools`）、NDK が要ります。`compileSdk` の platform は Gradle が自動で取ってきます。初回のビルドは数分かかります。
 
