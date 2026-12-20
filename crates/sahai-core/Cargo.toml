@@ -13,7 +13,7 @@ getrandom = "0.3"
 rusqlite = { version = "0.43", features = ["bundled"] }
 serde.workspace = true
 serde_json.workspace = true
-sha2 = "0.10"
+sha2 = "0.11"
 # Blocking HTTP with rustls and its bundled roots: the same on every platform, Android included, without OpenSSL.
 ureq = "3"
 url = "2"
